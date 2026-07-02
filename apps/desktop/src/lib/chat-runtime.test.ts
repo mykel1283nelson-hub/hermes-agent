@@ -114,24 +114,39 @@ describe('parseCommandDispatch', () => {
 })
 
 describe('parseSlashCommand', () => {
-  it('parses a bare command with no argument', () => {
-    expect(parseSlashCommand('/goal')).toEqual({ name: 'goal', arg: '' })
-  })
-
-  it('parses a single-line argument', () => {
-    expect(parseSlashCommand('/goal fix this')).toEqual({ name: 'goal', arg: 'fix this' })
-  })
-
-  it('parses a multi-line argument (regression: previously returned an empty name)', () => {
-    const input = '/goal Details below.\nline two\nline three'
-
-    expect(parseSlashCommand(input)).toEqual({
-      name: 'goal',
-      arg: 'Details below.\nline two\nline three',
+  it('parses a single-line command', () => {
+    expect(parseSlashCommand('/some-skill do something')).toEqual({
+      arg: 'do something',
+      name: 'some-skill'
     })
   })
 
-  it('returns an empty name for slash-only input', () => {
-    expect(parseSlashCommand('/')).toEqual({ name: '', arg: '' })
+  it('keeps a multiline arg intact instead of failing the whole parse (#41323)', () => {
+    expect(parseSlashCommand('/goal Write a Python script\nthat prints Hello World')).toEqual({
+      arg: 'Write a Python script\nthat prints Hello World',
+      name: 'goal'
+    })
+  })
+
+  it('parses a skill command with a long pasted multi-paragraph context (#55510)', () => {
+    const context = 'summarize this:\n\nparagraph one\nparagraph two\n\nparagraph three'
+
+    expect(parseSlashCommand(`/some-skill ${context}`)).toEqual({
+      arg: context,
+      name: 'some-skill'
+    })
+  })
+
+  it('takes the name across a newline boundary like the CLI and gateway (split on any whitespace)', () => {
+    expect(parseSlashCommand('/goal\npasted block')).toEqual({ arg: 'pasted block', name: 'goal' })
+  })
+
+  it('keeps truly empty slash input empty', () => {
+    expect(parseSlashCommand('/')).toEqual({ arg: '', name: '' })
+    expect(parseSlashCommand('/   ')).toEqual({ arg: '', name: '' })
+  })
+
+  it('does not treat text after horizontal whitespace as a command name (CLI parity)', () => {
+    expect(parseSlashCommand('/ some words')).toEqual({ arg: '', name: '' })
   })
 })
