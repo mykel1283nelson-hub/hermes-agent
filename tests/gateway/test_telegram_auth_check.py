@@ -9,6 +9,25 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+
+_TELEGRAM_AUTH_ENV_KEYS = (
+    "TELEGRAM_ALLOWED_USERS",
+    "TELEGRAM_GROUP_ALLOWED_USERS",
+    "TELEGRAM_GROUP_ALLOWED_CHATS",
+    "TELEGRAM_ALLOWED_CHATS",
+    "TELEGRAM_ALLOWED_TOPICS",
+    "TELEGRAM_ALLOW_ALL_USERS",
+    "GATEWAY_ALLOWED_USERS",
+    "GATEWAY_ALLOW_ALL_USERS",
+)
+
+
+@pytest.fixture(autouse=True)
+def isolate_telegram_auth_env(monkeypatch):
+    for key in _TELEGRAM_AUTH_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+
+
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import MessageType
 

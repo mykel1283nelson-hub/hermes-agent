@@ -277,3 +277,50 @@ def test_positional_path_not_treated_as_flag(tmp_path: Path) -> None:
     # Discovery found the probe file (2 tests), proving the positional path
     # was consumed as a root, not forwarded to pytest as a bad flag.
     assert "test_flagprobe.py" in proc.stdout, proc.stdout
+
+
+def test_runner_assigns_isolated_basetemp(tmp_path: Path) -> None:
+    """Each per-file subprocess gets a runner-owned pytest basetemp.
+
+    This prevents concurrently-running pytest subprocesses from racing over
+    pytest's default ``/tmp/pytest-of-*/pytest-current`` symlink during teardown.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    runner = repo_root / "scripts" / "run_tests_parallel.py"
+    probe_dir = tmp_path / "probe"
+    probe_dir.mkdir()
+    handoff = tmp_path / "basetemp.txt"
+    (probe_dir / "test_basetemp_probe.py").write_text(
+        "from pathlib import Path\n"
+        f"HANDOFF = Path({str(handoff)!r})\n\n"
+        "def test_records_basetemp(tmp_path_factory):\n"
+        "    HANDOFF.write_text(str(tmp_path_factory.getbasetemp()))\n"
+        "    assert True\n"
+    )
+
+    proc = subprocess.run(
+        [sys.executable, str(runner), str(probe_dir), "-j", "1", "--file-timeout", "30", "-q"],
+        cwd=repo_root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+    )
+
+    assert proc.returncode == 0, proc.stdout
+    assert handoff.exists(), proc.stdout
+    basetemp = Path(handoff.read_text()).resolve()
+    assert "hpt" in basetemp.parts
+    assert "hermes" not in basetemp.as_posix().lower()
+    assert len(str(basetemp)) < 60
+    assert not basetemp.as_posix().startswith(repo_root.resolve().as_posix() + "/")
+    assert "pytest-current" not in basetemp.as_posix()
+
+
+def test_explicit_basetemp_is_not_duplicated() -> None:
+    """Caller-provided --basetemp remains a single pytest option."""
+    from scripts import run_tests_parallel as runner
+
+    assert runner._pytest_args_include_basetemp(["--basetemp=/tmp/custom"])
+    assert runner._pytest_args_include_basetemp(["--basetemp", "/tmp/custom"])
+    assert not runner._pytest_args_include_basetemp(["-q"])

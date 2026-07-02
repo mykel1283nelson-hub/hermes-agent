@@ -496,6 +496,11 @@ def _seed_supervise_skeleton(svc_dir: Path) -> None:
             # swallowing this keeps both root and unprivileged callers
             # on one code path.
             pass
+        else:
+            # Some filesystems/OSes clear setgid bits during chown. Re-apply
+            # the requested mode after ownership changes so the s6 event dirs
+            # keep the 03730 layout promised above.
+            path.chmod(mode)
 
     # Top-level event/ dir (this is the s6-svlisten1 event-subscription
     # dir at the service root, distinct from supervise/event/).

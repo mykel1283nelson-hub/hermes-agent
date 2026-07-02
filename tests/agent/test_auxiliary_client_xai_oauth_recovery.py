@@ -8,6 +8,8 @@ an OAuth2 access token has expired.  These tests verify the three fixes:
 3. _refresh_provider_credentials includes xai-oauth refresh logic
 """
 
+from unittest.mock import patch
+
 import pytest
 
 
@@ -139,13 +141,24 @@ class TestRefreshProviderCredentialsXaiOAuth:
         self.refresh = _import_refresh_provider_credentials()
 
     def test_xai_oauth_no_pool_returns_false(self):
-        """When no xai-oauth pool exists, refresh returns False gracefully."""
-        # This tests that the branch exists and doesn't crash.
-        # It may return True if the singleton resolver finds tokens,
-        # or False if neither pool nor singleton has credentials.
-        # Either way, it should not raise an exception.
-        result = self.refresh("xai-oauth")
+        """When no xai-oauth pool exists, refresh returns False gracefully.
+
+        This must not touch the real auth store or start a live PKCE/browser
+        flow.  The full-suite runner is non-interactive; opening Chrome to
+        ``accounts.x.ai`` from a unit test steals the operator's workspace.
+        """
+        with (
+            patch("agent.auxiliary_client.load_pool", return_value=None),
+            patch(
+                "hermes_cli.auth.resolve_xai_oauth_runtime_credentials",
+                side_effect=RuntimeError("no xAI OAuth credentials in isolated test"),
+            ) as mock_resolve,
+        ):
+            result = self.refresh("xai-oauth")
+
         assert isinstance(result, bool)
+        assert result is False
+        mock_resolve.assert_called_once_with(force_refresh=True)
 
     def test_unknown_provider_returns_false(self):
         """Unknown providers fall through to return False."""

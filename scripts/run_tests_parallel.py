@@ -40,10 +40,12 @@ Exit code: 0 if every file's pytest exited 0; 1 otherwise.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, Future
@@ -89,6 +91,43 @@ _DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 # wall-clock seconds. Used by ``--slice`` to distribute files across
 # CI jobs by estimated total time, so no one job gets all the slow files.
 _DURATIONS_FILE = "test_durations.json"
+
+
+def _pytest_args_include_basetemp(pytest_args: List[str]) -> bool:
+    """Return True when the caller already provided pytest's basetemp option."""
+    for i, arg in enumerate(pytest_args):
+        if arg == "--basetemp" or arg.startswith("--basetemp="):
+            return True
+        if arg == "-o" and i + 1 < len(pytest_args) and "basetemp" in pytest_args[i + 1]:
+            return True
+    return False
+
+
+def _basetemp_for_file(file: Path, repo_root: Path) -> Path:
+    """Return a unique pytest basetemp for one per-file subprocess.
+
+    Pytest's default tmp root uses a shared ``pytest-current`` symlink under
+    ``/tmp/pytest-of-$USER``. Running many independent pytest processes in
+    parallel can race while cleaning that symlink, producing internal
+    ``FileNotFoundError`` failures after an otherwise-green file. Keep every
+    subprocess on an isolated basetemp outside the repository to make the
+    runner's isolation boundary real all the way through pytest teardown without
+    making tests that rely on outside-workspace ``tmp_path`` locations look like
+    they are inside the repo.
+
+    Keep the path intentionally short and avoid the literal word ``hermes``:
+    some tests create Unix-domain sockets under ``tmp_path`` (macOS has a short
+    sockaddr_un limit), and the live-system guard treats commands such as ``rg``
+    with ``hermes`` in their arguments as dangerous process-killer probes.
+    """
+    try:
+        rel = file.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        rel = file.resolve().as_posix()
+    digest = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:8]
+    repo_digest = hashlib.sha1(str(repo_root.resolve()).encode("utf-8")).hexdigest()[:6]
+    base_tmp = Path(tempfile.gettempdir()) if sys.platform == "win32" else Path("/tmp")
+    return base_tmp / "hpt" / repo_digest / f"{os.getpid()}-{digest}"
 
 
 def _approximately_count_tests(
@@ -250,7 +289,10 @@ def _run_one_file(
     orphan onto PID 1. This outer timeout exists only to
     bound a pathologically slow or hung file as a whole.
     """
-    cmd = [sys.executable, "-m", "pytest", str(file), *pytest_args]
+    basetemp = _basetemp_for_file(file, repo_root)
+    basetemp.parent.mkdir(parents=True, exist_ok=True)
+    isolation_args = [] if _pytest_args_include_basetemp(pytest_args) else [f"--basetemp={basetemp}"]
+    cmd = [sys.executable, "-m", "pytest", str(file), *isolation_args, *pytest_args]
     
     subproc_start = time.monotonic()
     # launch the pytest process

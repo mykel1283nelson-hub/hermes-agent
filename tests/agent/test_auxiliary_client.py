@@ -3894,7 +3894,7 @@ class TestCodexAuxiliaryAdapterTimeout:
     def test_enforces_total_timeout_while_stream_keeps_emitting_events(self):
         class _SlowAliveCreateStream:
             def __iter__(self):
-                for _ in range(5):
+                for _ in range(20):
                     time.sleep(0.03)
                     yield SimpleNamespace(type="response.in_progress")
 
@@ -3914,7 +3914,12 @@ class TestCodexAuxiliaryAdapterTimeout:
                 timeout=0.05,
             )
 
-        assert time.monotonic() - started < 0.14
+        # Under the canonical parallel full-suite runner the process may not
+        # be rescheduled exactly at the 50ms deadline. The contract is that a
+        # live-but-nonterminal stream is cut off promptly, not that the test
+        # process wins sub-100ms scheduler timing. A broken total-timeout path
+        # would consume all 20 events (~600ms) before failing.
+        assert time.monotonic() - started < 0.35
 
 
 class TestCodexAuxiliaryToolMessageConversion:

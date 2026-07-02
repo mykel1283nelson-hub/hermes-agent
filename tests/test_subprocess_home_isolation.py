@@ -14,11 +14,18 @@ import os
 import threading
 from pathlib import Path
 
+import pytest
+
 import hermes_constants
 
 
+@pytest.fixture(autouse=True)
+def isolate_parent_real_home(monkeypatch):
+    monkeypatch.delenv("HERMES_REAL_HOME", raising=False)
+
 
 # ---------------------------------------------------------------------------
+
 # get_subprocess_home()
 # ---------------------------------------------------------------------------
 

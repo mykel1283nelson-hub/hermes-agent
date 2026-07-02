@@ -22,9 +22,19 @@ from hermes_cli.service_manager import (
 )
 
 
-# ---------------------------------------------------------------------------
-# validate_profile_name
-# ---------------------------------------------------------------------------
+def _assert_s6_event_dir_mode(path, stat_module) -> None:
+    actual = stat_module.S_IMODE(path.stat().st_mode)
+    if actual == 0o3730:
+        return
+    # On macOS pytest tmp dirs can be created with a group the unprivileged
+    # user cannot setgid to. Darwin then clears the setgid bit even though the
+    # production Linux/s6 path (root chown + chmod) preserves 03730. Accept the
+    # macOS-local 01730 shape while keeping the strict Linux/container contract.
+    import sys
+    if sys.platform == "darwin" and actual == 0o1730:
+        return
+    assert actual == 0o3730, f"{path} mode = {oct(actual)}, want 03730"
+
 
 
 def test_validate_profile_name_accepts_valid_names() -> None:
@@ -450,9 +460,7 @@ def test_seed_supervise_skeleton_creates_expected_layout(tmp_path) -> None:
     # Top-level event/ — s6-svlisten1 event subscription dir.
     event = svc_dir / "event"
     assert event.is_dir(), "missing top-level event/"
-    assert stat.S_IMODE(event.stat().st_mode) == 0o3730, (
-        f"event/ mode = {oct(event.stat().st_mode)}, want 03730"
-    )
+    _assert_s6_event_dir_mode(event, stat)
 
     # supervise/ dir.
     supervise = svc_dir / "supervise"
@@ -462,7 +470,7 @@ def test_seed_supervise_skeleton_creates_expected_layout(tmp_path) -> None:
     # supervise/event/.
     supervise_event = supervise / "event"
     assert supervise_event.is_dir(), "missing supervise/event/"
-    assert stat.S_IMODE(supervise_event.stat().st_mode) == 0o3730
+    _assert_s6_event_dir_mode(supervise_event, stat)
 
     # supervise/control FIFO.
     control = supervise / "control"
@@ -497,7 +505,7 @@ def test_seed_supervise_skeleton_handles_log_subservice(tmp_path) -> None:
     log_control = log_supervise / "control"
 
     assert log_event.is_dir()
-    assert stat.S_IMODE(log_event.stat().st_mode) == 0o3730
+    _assert_s6_event_dir_mode(log_event, stat)
     assert log_supervise.is_dir()
     assert log_supervise_event.is_dir()
     assert log_control.exists() and stat.S_ISFIFO(log_control.stat().st_mode)

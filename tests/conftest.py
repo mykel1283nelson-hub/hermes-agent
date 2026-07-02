@@ -388,6 +388,22 @@ def _hermetic_environment(tmp_path, monkeypatch):
         monkeypatch.setattr(_plugins_mod, "_plugin_manager", None)
     except Exception:
         pass
+    # Reset approval module state. Per-file process isolation prevents state
+    # leaking across files, but a single test file can still observe approvals,
+    # permanent allowlist entries, or session yolo toggles initialized during
+    # module import / live-profile reads before this fixture redirected
+    # HERMES_HOME. Approval-path tests must start from a clean slate.
+    try:
+        from tools import approval as _approval_mod
+        with _approval_mod._lock:
+            _approval_mod._pending.clear()
+            _approval_mod._session_approved.clear()
+            _approval_mod._session_yolo.clear()
+            _approval_mod._permanent_approved.clear()
+            _approval_mod._gateway_queues.clear()
+            _approval_mod._gateway_notify_cbs.clear()
+    except Exception:
+        pass
     # Explicitly clear provider-specific base URL overrides that don't match
     # the generic credential-shaped env-var filter above.
     monkeypatch.delenv("GMI_API_KEY", raising=False)

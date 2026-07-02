@@ -2123,7 +2123,10 @@ class TestDelegateHeartbeat(unittest.TestCase):
         }
 
         def slow_run(**kwargs):
-            time.sleep(0.15)
+            # Give the heartbeat thread multiple scheduling opportunities under
+            # the canonical parallel full-suite runner; 150ms can complete
+            # before the daemon thread is scheduled on a loaded macOS host.
+            time.sleep(0.35)
             return {"final_response": "done", "completed": True, "api_calls": 5}
 
         child.run_conversation.side_effect = slow_run

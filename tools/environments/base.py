@@ -390,11 +390,19 @@ class BaseEnvironment(ABC):
         # writers would pick the SAME temp name, clobber each other's temp
         # mid-write, and mv would then publish a torn file (the corruption is
         # only narrowed, not closed).  ``$BASHPID`` is the actual subshell PID
-        # and is genuinely unique per writer, which closes the race.  The
-        # static path is shlex-quoted (Windows/Git-Bash drive letters, spaces)
-        # with ``$BASHPID`` left outside the quotes so it still expands.
-        _snap_tmp = shlex.quote(self._snapshot_path + ".tmp.") + "$BASHPID"
+        # on modern bash.  macOS still ships bash 3.2, which lacks BASHPID, so
+        # fall back to parent pid + shell RANDOM entropy instead of collapsing
+        # to one shared temp name.  Bind the generated name once per script:
+        # $RANDOM must not be embedded at every use site, or the export/append/mv
+        # references point at different files on old bash.
+        _snap_tmp_assign = (
+            "__hermes_snap_tmp="
+            + shlex.quote(self._snapshot_path + ".tmp.")
+            + "${BASHPID:-$$_$RANDOM$RANDOM}"
+        )
+        _snap_tmp = '"$__hermes_snap_tmp"'
         bootstrap = (
+            f"{_snap_tmp_assign}\n"
             f"export -p > {_snap_tmp}\n"
             # Dump function definitions, filtering out private (``_``-prefixed)
             # helpers — mainly bash-completion internals (``_git``, ``_make``…)
@@ -475,10 +483,17 @@ class BaseEnvironment(ABC):
         # Assemble into a per-writer-unique temp file, then mv to atomically
         # replace the snapshot so concurrent source() calls never read a
         # truncated/half-written file.  ``$BASHPID`` (not ``$$``) is the actual
-        # subshell PID — unique per concurrent ``&``-launched writer — so two
-        # writers never share a temp name and clobber each other before the mv.
-        # Static path shlex-quoted (Windows/spaces); ``$BASHPID`` left to expand.
-        _snap_tmp = shlex.quote(self._snapshot_path + ".tmp.") + "$BASHPID"
+        # subshell PID on modern bash — unique per concurrent ``&``-launched
+        # writer — so two writers never share a temp name and clobber each
+        # other before the mv.  macOS bash 3.2 has no BASHPID; fall back to
+        # parent pid + RANDOM entropy rather than a single shared ``$$`` temp.
+        # Bind once per command so $RANDOM stays stable across export/mv/rm.
+        _snap_tmp_assign = (
+            "__hermes_snap_tmp="
+            + shlex.quote(self._snapshot_path + ".tmp.")
+            + "${BASHPID:-$$_$RANDOM$RANDOM}"
+        )
+        _snap_tmp = '"$__hermes_snap_tmp"'
 
         parts = []
 
@@ -509,6 +524,7 @@ class BaseEnvironment(ABC):
         # orphaned (cleaned up wholesale in LocalEnvironment.cleanup too).
         if self._snapshot_ready:
             parts.append(
+                _snap_tmp_assign + "\n" +
                 f"{{ export -p > {_snap_tmp} && mv -f {_snap_tmp} {_quoted_snap}; }} "
                 f"2>/dev/null || rm -f {_snap_tmp} 2>/dev/null || true"
             )

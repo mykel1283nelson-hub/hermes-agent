@@ -619,14 +619,29 @@ def _create_app(adapter: APIServerAdapter) -> web.Application:
     return app
 
 
+def _close_test_adapter(adapter: APIServerAdapter) -> None:
+    try:
+        adapter._response_store.close()
+    except Exception:
+        pass
+
+
 @pytest.fixture
 def adapter():
-    return _make_adapter()
+    adapter = _make_adapter()
+    try:
+        yield adapter
+    finally:
+        _close_test_adapter(adapter)
 
 
 @pytest.fixture
 def auth_adapter():
-    return _make_adapter(api_key="sk-secret")
+    adapter = _make_adapter(api_key="sk-secret")
+    try:
+        yield adapter
+    finally:
+        _close_test_adapter(adapter)
 
 
 # ---------------------------------------------------------------------------
